@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { getProviderConnections } from "@/lib/db/repos/connectionsRepo.js";
 import { readProviderUsage } from "./providerUsage.js";
 import { getTokenBudget } from "@/lib/db/repos/tokenBudgetRepo.js";
+import { normalizeConnectionAccess, permitsConnection } from "@/shared/utils/connectionAccess.js";
 import { CUSTOMER_QUOTA_SCHEMA_VERSION, CUSTOMER_QUOTA_CACHE_MS, CUSTOMER_QUOTA_TIMEOUT_MS,
   CUSTOMER_QUOTA_CACHE_SIZE, CUSTOMER_QUOTA_CONCURRENCY } from "@/shared/constants/customerQuota.js";
 
@@ -88,13 +89,16 @@ export async function getCustomerQuota(key) {
       }] };
     }
   }
-  if (key.connectionAccess?.restricted !== true) {
+  const policy = normalizeConnectionAccess(key.connectionAccess || { restricted: false, allow: [] });
+  if (policy.mode !== "allow") {
     result.reason = "account_assignment_required";
     return result;
   }
-  const allowed = new Set(key.connectionAccess.allow || []);
-  if (!allowed.size) { result.reason = "no_assigned_accounts"; return result; }
-  const accounts = (await getProviderConnections()).filter(c => allowed.has(c.id));
+  if (!policy.allow.length && !policy.allowProviders.length && !policy.allowTags.length) {
+    result.reason = "no_assigned_accounts";
+    return result;
+  }
+  const accounts = (await getProviderConnections()).filter(c => permitsConnection(policy, c));
   // Small batches keep a customer polling many assigned accounts from flooding providers.
   for (let i = 0; i < accounts.length; i += CUSTOMER_QUOTA_CONCURRENCY) {
     const batch = await Promise.all(accounts.slice(i, i + CUSTOMER_QUOTA_CONCURRENCY).map(async c => ({

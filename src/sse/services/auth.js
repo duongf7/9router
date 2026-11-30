@@ -6,7 +6,7 @@ import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
 import * as log from "../utils/logger.js";
 import { getConnectionAccess } from "./connectionAccess.js";
-import { permitsConnection } from "@/shared/utils/connectionAccess.js";
+import { permitsConnection, permitsNoAuthProvider } from "@/shared/utils/connectionAccess.js";
 
 // Mutex to prevent race conditions during account selection
 let selectionMutex = Promise.resolve();
@@ -48,7 +48,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
 
     // Inject a virtual connection for no-auth free providers (with optional proxy pool from settings)
     if (FREE_PROVIDERS[providerId]?.noAuth) {
-      if (connectionAccess.restricted) return null;
+      if (!permitsNoAuthProvider(connectionAccess, providerId)) return null;
       const settings = await getSettings();
       const override = (settings.providerStrategies || {})[providerId] || {};
       const strategy = override.rotateStrategy || "none";
@@ -76,7 +76,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     }
 
     const connections = (await getProviderConnections({ provider: providerId, isActive: true }))
-      .filter(c => permitsConnection(connectionAccess, c.id));
+      .filter(c => permitsConnection(connectionAccess, c));
     log.debug("AUTH", `${provider} | total connections: ${connections.length}, excludeIds: ${excludeSet.size > 0 ? [...excludeSet].join(",") : "none"}, model: ${model || "any"}`);
 
     if (connections.length === 0) {

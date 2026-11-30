@@ -1,5 +1,5 @@
 import { getConnectionAccess } from "@/sse/services/connectionAccess.js";
-import { permitsConnection } from "@/shared/utils/connectionAccess.js";
+import { permitsConnection, permitsNoAuthProvider } from "@/shared/utils/connectionAccess.js";
 import { PROVIDER_MODELS, PROVIDER_ID_TO_ALIAS, getModelKind } from "@/shared/constants/models";
 import {
   ALIAS_TO_ID,
@@ -374,12 +374,15 @@ export async function buildModelsList(kindFilter, options = {}) {
   let connections = [];
   try {
     connections = await getProviderConnections();
-    connections = connections.filter(c => c.isActive !== false && permitsConnection(accountAccess, c.id));
+    connections = connections.filter(c => c.isActive !== false && permitsConnection(accountAccess, c));
   } catch (e) {
     console.log("Could not fetch providers, returning all models");
   }
 
-  if (accountAccess.restricted && connections.length === 0) return [];
+  const hasPermittedNoAuth = Object.entries(FREE_PROVIDERS || {}).some(
+    ([id, provider]) => provider?.noAuth && permitsNoAuthProvider(accountAccess, id)
+  );
+  if (accountAccess.restricted && connections.length === 0 && !hasPermittedNoAuth) return [];
 
   let combos = [];
   try {
@@ -419,7 +422,7 @@ export async function buildModelsList(kindFilter, options = {}) {
 
   // Include no-auth free providers (e.g. opencode) so their models are exposed in /v1/models
   for (const [id, provider] of Object.entries(FREE_PROVIDERS || {})) {
-    if (!accountAccess.restricted && provider?.noAuth && !activeConnectionByProvider.has(id)) {
+    if (permitsNoAuthProvider(accountAccess, id) && provider?.noAuth && !activeConnectionByProvider.has(id)) {
       activeConnectionByProvider.set(id, {
         id: "noauth",
         provider: id,

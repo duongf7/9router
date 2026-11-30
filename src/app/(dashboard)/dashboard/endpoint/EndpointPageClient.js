@@ -24,6 +24,7 @@ import KeyQuota from "./components/KeyQuota";
 import TokenBudgetEditor from "./components/TokenBudgetEditor";
 import TokenBudgetControls from "./components/TokenBudgetControls";
 import { validateTokenBudget } from "@/shared/utils/tokenBudget.js";
+import { isEmptyAllowPolicy } from "@/shared/utils/connectionAccess.js";
 import KeyAccessControls from "./components/KeyAccessControls";
 export default function APIPageClient({ machineId }) {
   const [keys, setKeys] = useState([]);
@@ -1150,7 +1151,7 @@ export default function APIPageClient({ machineId }) {
           <TokenBudgetEditor value={newTokenBudget} onChange={setNewTokenBudget} />
           {keyError && <p role="alert" className="text-sm text-red-500">{keyError}</p>}
           <div className="flex gap-2">
-            <Button onClick={handleCreateKey} fullWidth disabled={!newKeyName.trim() || creatingKey || !validateTokenBudget(newTokenBudget).ok || (newConnectionAccess.restricted && newConnectionAccess.allow.length === 0)}>
+            <Button onClick={handleCreateKey} fullWidth disabled={!newKeyName.trim() || creatingKey || !validateTokenBudget(newTokenBudget).ok || isEmptyAllowPolicy(newConnectionAccess)}>
               Create
             </Button>
             <Button
