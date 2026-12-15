@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { getApiKeys, createApiKey } from "@/lib/localDb";
+import { getApiKeyPeriodUsage } from "@/lib/db/index.js";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { validateAssignedAccounts } from "@/lib/validateConnectionAccess.js";
 import { validateTokenBudget } from "@/shared/utils/tokenBudget.js";
+import { keyLimitStatus, validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +12,11 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const keys = await getApiKeys();
+    // Current-period usage for the dashboard meter; only keys with a limit/expiry.
+    for (const k of keys) {
+      const usage = k.limit ? await getApiKeyPeriodUsage(k.key, k.limit.reset) : null;
+      k.limitStatus = keyLimitStatus(k, usage);
+    }
     return NextResponse.json({ keys });
   } catch (error) {
     console.log("Error fetching keys:", error);
@@ -32,9 +39,14 @@ export async function POST(request) {
     const checked = await validateAssignedAccounts(body.connectionAccess === undefined ? { restricted: true, allow: [] } : body.connectionAccess);
     if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 });
 
+    const limits = validateKeyLimitInput(body);
+    if (!limits.ok) return NextResponse.json({ error: limits.error }, { status: 400 });
+
     // Always get machineId from server
     const machineId = await getConsistentMachineId();
-    const apiKey = await createApiKey(name, machineId, checked.value, budget?.value);
+    const apiKey = Object.keys(limits.value).length > 0
+      ? await createApiKey(name, machineId, checked.value, budget?.value, limits.value)
+      : await createApiKey(name, machineId, checked.value, budget?.value);
 
     return NextResponse.json({
       key: apiKey.key,
@@ -43,6 +55,8 @@ export async function POST(request) {
       machineId: apiKey.machineId,
       connectionAccess: apiKey.connectionAccess,
       tokenBudget: apiKey.tokenBudget,
+      limit: apiKey.limit,
+      expiresAt: apiKey.expiresAt,
     }, { status: 201 });
   } catch (error) {
     console.log("Error creating key:", error);
