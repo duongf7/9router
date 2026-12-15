@@ -7,12 +7,18 @@ import ConnectionAccessEditor from "../endpoint/components/ConnectionAccessEdito
 import TokenBudgetEditor from "../endpoint/components/TokenBudgetEditor";
 import TokenBudgetControls from "../endpoint/components/TokenBudgetControls";
 import KeyQuota from "../endpoint/components/KeyQuota";
+import { KeyLimitBadge, KeyLimitMeter } from "../endpoint/components/KeyLimitStatus";
 import {
   PRESET_ACCESS_TAGS,
   normalizeAccessTag,
   normalizeConnectionAccess,
 } from "@/shared/utils/connectionAccess.js";
 import { validateTokenBudget } from "@/shared/utils/tokenBudget.js";
+import {
+  hasFiniteKeyLimit,
+  hasFiniteTokenBudget,
+  shouldAutoLoadProviderQuota,
+} from "@/shared/utils/quotaDisplay.js";
 
 function maskKey(key) {
   if (!key || key.length <= 16) return key || "";
@@ -25,6 +31,8 @@ function formatNumber(n) {
 
 export default function AccessPageClient() {
   const [overview, setOverview] = useState(null);
+  const [keyQuotas, setKeyQuotas] = useState({});
+  const [quotasLoaded, setQuotasLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [tab, setTab] = useState("keys"); // "keys" | "accounts"
@@ -69,6 +77,27 @@ export default function AccessPageClient() {
 
   const { copied, copy } = useCopyToClipboard();
 
+  const loadKeyQuotas = useCallback(async (overviewData, isLive = () => true) => {
+    const needsBatch = (overviewData?.keys || []).some(shouldAutoLoadProviderQuota);
+    if (!needsBatch) {
+      if (isLive()) {
+        setKeyQuotas({});
+        setQuotasLoaded(true);
+      }
+      return;
+    }
+    try {
+      const res = await fetch("/api/keys/access-overview/quotas", { cache: "no-store" });
+      const data = await res.json();
+      if (res.ok && isLive()) {
+        setKeyQuotas(data.quotas || {});
+        setQuotasLoaded(true);
+      }
+    } catch {
+      if (isLive()) setQuotasLoaded(true);
+    }
+  }, []);
+
   const loadOverview = useCallback(async () => {
     try {
       const res = await fetch("/api/keys/access-overview", { cache: "no-store" });
@@ -76,12 +105,14 @@ export default function AccessPageClient() {
       if (!res.ok) throw new Error(data.error || "Failed to load access overview");
       setError("");
       setOverview(data);
+      setQuotasLoaded(false);
+      await loadKeyQuotas(data);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadKeyQuotas]);
 
   useEffect(() => {
     let live = true;
@@ -92,12 +123,14 @@ export default function AccessPageClient() {
         if (live) {
           setError("");
           setOverview(data);
+          setLoading(false);
+          await loadKeyQuotas(data, () => live);
         }
       })
       .catch(err => { if (live) setError(err.message); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, []);
+  }, [loadKeyQuotas]);
 
   const keys = useMemo(() => overview?.keys || [], [overview]);
   const accounts = useMemo(() => overview?.accounts || [], [overview]);
@@ -576,7 +609,9 @@ export default function AccessPageClient() {
             <div className="space-y-3">
               {filteredKeys.map(key => {
                 const budget = key.tokenBudget || { mode: "none" };
-                const hasBudget = budget.mode !== "none" && budget.total > 0;
+                const hasBudget = hasFiniteTokenBudget(key);
+                const hasLimit = hasFiniteKeyLimit(key) && Boolean(key.limitStatus);
+                const showProviderQuota = shouldAutoLoadProviderQuota(key);
                 const usedPct = hasBudget ? Math.min(100, Math.round((budget.used / budget.total) * 100)) : 0;
                 const expanded = Boolean(expandedKeyIds[key.id]);
                 const isBroken = key.warnings?.includes("no_active_accounts");
@@ -590,6 +625,7 @@ export default function AccessPageClient() {
                           <Badge variant={key.isActive === false ? "default" : "success"} size="sm" dot>
                             {key.isActive === false ? "Paused" : "Active"}
                           </Badge>
+                          <KeyLimitBadge status={key.limitStatus} />
                           <button
                             type="button"
                             onClick={() => setExpandedKeyIds(prev => ({ ...prev, [key.id]: !prev[key.id] }))}
@@ -669,11 +705,22 @@ export default function AccessPageClient() {
                             </div>
                           </div>
                         )}
+                        {hasLimit && (
+                          <div className="pt-0.5">
+                            <KeyLimitMeter status={key.limitStatus} />
+                          </div>
+                        )}
                         <TokenBudgetControls apiKey={key} onUpdate={() => loadOverview()} />
-                        <KeyQuota
-                          key={`${key.id}:${JSON.stringify(key.connectionAccess)}:${JSON.stringify(key.tokenBudget)}`}
-                          keyId={key.id}
-                        />
+                        {showProviderQuota && (
+                          <KeyQuota
+                            key={`${key.id}:${JSON.stringify(key.connectionAccess)}:${JSON.stringify(key.tokenBudget)}`}
+                            keyId={key.id}
+                            autoLoad={false}
+                            loadingExternal={!quotasLoaded}
+                            hideUnlimited
+                            initialSnapshot={keyQuotas[key.id] ?? null}
+                          />
+                        )}
                       </div>
 
                       {/* Right: Actions */}
